@@ -1,6 +1,12 @@
 {
- "updated": "2026-12-02T13:20+00:00",
+ "updated": "2026-12-03T13:28+00:00",
  "sweeps": [
+  {
+   "date": "2026-12-03",
+   "pct": -0.08,
+   "headline": "Nifty 50 was almost flat −0.08% to 25,648.50; Sensex −0.31% to 83,367.37",
+   "file": "sweeps/2026-12-03.json"
+  },
   {
    "date": "2026-12-02",
    "pct": -0.86,
