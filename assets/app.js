@@ -493,7 +493,9 @@
       return `<line class="${k === 0 ? 'zero' : 'gl'}" x1="${padL}" x2="${Wd - 4}" y1="${y}" y2="${y}"/>` +
         `<text class="ax" x="${padL - 8}" y="${y + 4}" text-anchor="end">${k === 0 ? '0' : (v > 0 ? '+' : '−') + fmt(Math.abs(v) / 1000, 0) + 'k'}</text>`;
     }).join('');
-    const every = rows.length > 12 ? 2 : 1;
+    // label only as many days as fit: each "12 Nov" label needs ~48px, so skip days on narrow screens
+    const every = Math.max(1, Math.ceil(48 / slot));
+    const last = rows.length - 1;
     const bars = rows.map((r, i) => {
       const cx = x0 + slot * i + slot / 2;
       const bar = (v, cls, x) => {
@@ -505,7 +507,7 @@
       return `<g class="day" data-tip="${esc(tip)}">
         <rect x="${cx - slot / 2}" y="${padT}" width="${slot}" height="${ih}" fill="transparent"/>
         ${bar(r.fii, 'fii', cx - bw - 1)}${bar(r.dii, 'dii', cx + 1)}
-        ${i % every === 0 ? `<text class="ax" x="${cx}" y="${Hd - 5}" text-anchor="middle">${dateIn(r.date, { day: 'numeric', month: 'short' })}</text>` : ''}
+        ${(last - i) % every === 0 ? `<text class="ax" x="${cx}" y="${Hd - 5}" text-anchor="middle">${dateIn(r.date, { day: 'numeric', month: 'short' })}</text>` : ''}
       </g>`;
     }).join('');
     el.innerHTML = `<svg viewBox="0 0 ${Wd} ${Hd}" role="img" aria-label="FII and DII net flows by day">${grid}${bars}</svg>` +
