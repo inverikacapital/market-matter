@@ -140,6 +140,10 @@ button { font: inherit; color: inherit; }
 .status.live i { background: var(--up); box-shadow: 0 0 0 0 var(--up); animation: pulse 1.8s infinite; }
 .status.closed i { background: var(--down); }
 .status.pre-open i { background: #f5a524; }
+.status.holiday i { background: var(--ink-3); }
+/* updates have stalled during market hours: make it obvious, not alarming */
+.status.delayed { border-color: color-mix(in oklab, #f5a524 55%, var(--line)); background: color-mix(in oklab, #f5a524 14%, var(--card)); cursor: help; }
+.status.delayed i { background: #f5a524; animation: pulse 1.8s infinite; }
 .status .st-short { display: none; }
 .updated { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
 .icon-btn { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--card);

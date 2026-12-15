@@ -30,6 +30,10 @@ DATA_DIR = ROOT / "market"
 LATEST = DATA_DIR / "latest.json"
 HISTORY = DATA_DIR / "history.json"
 FLOWS = DATA_DIR / "flows.json"  # FII/DII history; NSE only serves the latest day, so we keep our own
+HOLIDAYS_FILE = DATA_DIR / "holidays.json"      # NSE trading holidays (refreshed from NSE every few days)
+CONST_CACHE = DATA_DIR / "constituents.json"    # last good Nifty 500 list, used if NSE's files can't be fetched
+NSE = "https://www.nseindia.in"                 # NSE moved here from nseindia.com (Dec 2026)
+HOL: dict = {}                                  # date (ISO) -> holiday name, filled in main()
 
 IST = timezone(timedelta(hours=5, minutes=30))
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -248,13 +252,70 @@ def macd_hist(xs):
     return h[-1], h[-2]
 
 
+# ------------------------------------------------------------------- NSE session + holidays
+def nse_get_json(page_path: str, api_path: str):
+    """NSE's JSON APIs need the cookies its HTML page sets first."""
+    import http.cookiejar
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    hdr = {**UA, "Accept-Language": "en-US,en;q=0.9"}
+    opener.open(urllib.request.Request(NSE + page_path, headers=hdr), timeout=20).read()
+    req = urllib.request.Request(NSE + api_path, headers={**hdr, "Accept": "application/json", "Referer": NSE + page_path})
+    return json.loads(opener.open(req, timeout=20).read())
+
+
+def load_holidays(now_utc) -> dict:
+    """NSE cash-market trading holidays, cached in market/holidays.json and refreshed every 3 days."""
+    cache = {"fetched": None, "days": {}}
+    if HOLIDAYS_FILE.exists():
+        try:
+            cache = json.loads(HOLIDAYS_FILE.read_text("utf-8"))
+        except Exception:  # noqa: BLE001
+            pass
+    fetched = cache.get("fetched")
+    stale = not fetched or (now_utc - datetime.fromisoformat(fetched)).days >= 3
+    if stale:
+        try:
+            data = nse_get_json("/resources/exchange-communication-holidays", "/api/holiday-master?type=trading")
+            for h in data.get("CM", []):
+                day = datetime.strptime(h["tradingDate"], "%d-%b-%Y").date().isoformat()
+                cache["days"][day] = h.get("description", "").strip()
+            cache["fetched"] = now_utc.isoformat(timespec="seconds")
+            HOLIDAYS_FILE.write_text(json.dumps(cache, indent=1, sort_keys=True), "utf-8")
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! NSE holidays: {e} (using cached list)", file=sys.stderr)
+    return cache.get("days", {})
+
+
+def is_trading_day(d) -> bool:
+    return d.weekday() < 5 and d.isoformat() not in HOL
+
+
+def next_trading_day(d):
+    d += timedelta(days=1)
+    while not is_trading_day(d):
+        d += timedelta(days=1)
+    return d
+
+
+def prev_trading_day(d):
+    d -= timedelta(days=1)
+    while not is_trading_day(d):
+        d -= timedelta(days=1)
+    return d
+
+
 # ------------------------------------------------------------------- sections
 NSE_LIST = "https://archives.nseindia.com/content/indices/{}.csv"
+NSE_LIST_MIRROR = "https://www.niftyindices.com/IndexConstituent/{}.csv"   # NSE Indices' copy of the same files
 SEGMENTS = [("Large", "ind_nifty100list"), ("Mid", "ind_niftymidcap150list"), ("Small", "ind_niftysmallcap250list")]
 
 
 def nse_list(name: str) -> list[dict]:
-    raw = http_get(NSE_LIST.format(name)).decode("utf-8", "ignore")
+    try:
+        raw = http_get(NSE_LIST.format(name)).decode("utf-8", "ignore")
+    except Exception:  # noqa: BLE001
+        raw = http_get(NSE_LIST_MIRROR.format(name)).decode("utf-8", "ignore")
     # NSE adds temporary "DUMMY..." placeholder rows during corporate actions; they aren't real stocks
     return [{"sym": r["Symbol"].strip(), "name": r["Company Name"].strip(), "industry": r["Industry"].strip()}
             for r in csv.DictReader(io.StringIO(raw))
@@ -271,10 +332,21 @@ def nifty500_list() -> list[dict]:
                 seg[r["sym"]] = label
         for r in lst:
             r["seg"] = seg.get(r["sym"], "Small")
-        if len(lst) >= 450:
+        if len(lst) >= 450 and len(seg) >= 450:
+            CONST_CACHE.write_text(json.dumps(lst, indent=0), "utf-8")
             return lst
+        print(f"  ! NSE lists looked incomplete ({len(lst)} stocks, {len(seg)} tagged)", file=sys.stderr)
     except Exception as e:  # noqa: BLE001
         print(f"  ! NSE lists: {e}", file=sys.stderr)
+    # keep the full 500 from the last good download rather than shrinking to the Nifty 50
+    if CONST_CACHE.exists():
+        try:
+            lst = json.loads(CONST_CACHE.read_text("utf-8"))
+            if len(lst) >= 450:
+                print("  using the last good Nifty 500 list", file=sys.stderr)
+                return lst
+        except Exception:  # noqa: BLE001
+            pass
     return [{"sym": s, "name": s, "industry": "—", "seg": "Large"} for s in FALLBACK_NIFTY50]
 
 
@@ -316,15 +388,7 @@ def stock_row(info: dict) -> dict | None:
 
 def fetch_nse_flows() -> list[dict]:
     """Latest FII/FPI and DII cash-market activity from NSE (₹ crore). Published ~7-8 PM IST."""
-    import http.cookiejar
-    jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    hdr = {**UA, "Accept-Language": "en-US,en;q=0.9"}
-    opener.open(urllib.request.Request("https://www.nseindia.com/reports/fii-dii", headers=hdr), timeout=20).read()
-    req = urllib.request.Request("https://www.nseindia.com/api/fiidiiTradeReact",
-                                 headers={**hdr, "Accept": "application/json",
-                                          "Referer": "https://www.nseindia.com/reports/fii-dii"})
-    rows = json.loads(opener.open(req, timeout=20).read())
+    rows = nse_get_json("/reports/fii-dii", "/api/fiidiiTradeReact")
     out = {}
     for r in rows:
         day = datetime.strptime(r["date"], "%d-%b-%Y").date().isoformat()
@@ -334,7 +398,7 @@ def fetch_nse_flows() -> list[dict]:
     return [v for v in out.values() if "fii" in v and "dii" in v]
 
 
-def build_flows(fetch=True):
+def build_flows(now_ist, fetch=True):
     hist = []
     if FLOWS.exists():
         try:
@@ -359,17 +423,31 @@ def build_flows(fetch=True):
     mtd = [h for h in hist if h["date"][:7] == month]
     last5 = hist[-5:]
 
+    by_date = {h["date"]: h for h in hist}
+
     def streak(key):
-        sign = 1 if hist[-1][key]["net"] >= 0 else -1
-        n = 0
-        for h in reversed(hist):
-            if (1 if h[key]["net"] >= 0 else -1) != sign:
-                break
+        # consecutive *trading* days on the same side; a day we failed to capture ends the streak
+        sign = 1 if last[key]["net"] >= 0 else -1
+        n, d = 0, datetime.fromisoformat(last["date"]).date()
+        while d.isoformat() in by_date and (1 if by_date[d.isoformat()][key]["net"] >= 0 else -1) == sign:
             n += 1
+            d = prev_trading_day(d)
         return {"days": n, "side": "buying" if sign > 0 else "selling"}
+
+    # the latest session NSE should have published by now (today's figures count from 9:30 PM IST)
+    today = now_ist.date()
+    expected = today if is_trading_day(today) and now_ist.hour * 60 + now_ist.minute >= 21 * 60 + 30 \
+        else prev_trading_day(today)
+    # trading days in the last ~6 weeks we never captured (NSE only serves the latest day)
+    missing, d = [], max(datetime.fromisoformat(hist[0]["date"]).date(), expected - timedelta(days=42))
+    while d <= expected:
+        if is_trading_day(d) and d.isoformat() not in by_date:
+            missing.append(d.isoformat())
+        d += timedelta(days=1)
 
     return {
         "latest": last, "fresh": fresh, "since": hist[0]["date"],
+        "expected": expected.isoformat(), "stale": last["date"] < expected.isoformat(), "missing": missing,
         "mtd": {"days": len(mtd), "fii": rnd(sum(h["fii"]["net"] for h in mtd)), "dii": rnd(sum(h["dii"]["net"] for h in mtd))},
         "last5": {"days": len(last5), "fii": rnd(sum(h["fii"]["net"] for h in last5)), "dii": rnd(sum(h["dii"]["net"] for h in last5))},
         "streak": {"fii": streak("fii"), "dii": streak("dii")},
@@ -498,10 +576,7 @@ def build_outlook(nifty_s, vix, glob, futures, macro, breadth, now_ist):
     pivots = {"R2": p + (hi - lo), "R1": 2 * p - lo, "P": p, "S1": 2 * p - hi, "S2": p - (hi - lo)}
 
     # the next trading day for which this call is made
-    base_day = datetime.fromisoformat(last["d"]).date()
-    nxt = base_day + timedelta(days=1)
-    while nxt.weekday() >= 5:
-        nxt += timedelta(days=1)
+    nxt = next_trading_day(datetime.fromisoformat(last["d"]).date())   # skips weekends and NSE holidays
 
     return {
         "index": MAIN, "indexName": "Nifty 500",
@@ -542,8 +617,8 @@ def update_track_record(outlook, nifty_bars, live=False):
             continue
         nb = by_date[later[0]]
         if later[0] == days[-1] and (live or (datetime.now(IST).date().isoformat() == later[0]
-                                             and datetime.now(IST).time() < datetime.strptime("15:35", "%H:%M").time())):
-            continue  # session still in progress
+                                             and datetime.now(IST).time() < datetime.strptime("16:10", "%H:%M").time())):
+            continue  # session in progress, or the close isn't settled yet (grade once, on the settled close)
         move = pct(nb["c"], h["baseClose"])
         b = h["bias"]
         if "Bullish" in b:
@@ -624,6 +699,8 @@ def main():
     now_utc = datetime.now(timezone.utc)
     now_ist = now_utc.astimezone(IST)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    HOL.clear()
+    HOL.update(load_holidays(now_utc))
 
     syms = {s for s, _ in INDIA_INDICES + SECTORS + FUTURES}
     syms |= {s for g in GLOBAL.values() for s, _ in g}
@@ -706,10 +783,16 @@ def main():
     # Session state
     close_t = now_ist.replace(hour=15, minute=30, second=0, microsecond=0)
     open_t = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
-    if last_day == now_ist.date().isoformat():
-        status = "closed" if now_ist >= close_t else "live" if now_ist >= open_t else "pre-open"
+    today = now_ist.date()
+    holiday_name = HOL.get(today.isoformat())
+    if not is_trading_day(today):
+        status = "holiday" if today.weekday() < 5 else "closed"
+    elif now_ist < open_t:
+        status = "pre-open"
+    elif now_ist < close_t:
+        status = "live"          # also right after 9:15, before Yahoo has created today's bar
     else:
-        status = "pre-open" if now_ist.weekday() < 5 and now_ist < open_t else "closed"
+        status = "closed"
     status = os.environ.get("SWEEP_FORCE_STATUS", status)  # for local testing only
     live = status == "live"
 
@@ -722,7 +805,7 @@ def main():
     news = {k: fetch_news(v) for k, v in NEWS_FEEDS.items()}
 
     print("Fetching FII/DII activity…")
-    flows = build_flows(fetch=not live)  # NSE publishes once, ~7-8 PM IST; no need to hit it every 15 min
+    flows = build_flows(now_ist, fetch=not live)  # NSE publishes once, ~7-8 PM IST; no need to hit it every 15 min
     recap = build_recap(idx_map, sectors, movers, breadth, vix, glob, macro, live=live,
                         as_of=now_ist.strftime("%I:%M %p").lstrip("0"))
     if flows and flows["latest"]["date"] == last_day and not live:
@@ -732,7 +815,8 @@ def main():
 
     out = {
         "generatedAt": now_utc.isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "session": {"date": last_day, "status": status},
+        "session": {"date": last_day, "status": status, "holiday": holiday_name,
+                    "nextTradingDay": next_trading_day(today).isoformat()},
         "india": {"indices": india_idx, "sectors": sectors, "breadth": breadth, "movers": movers,
                   "stocks": stocks, "segments": segments, "charts": charts, "main": MAIN},
         "global": glob, "futures": futures, "macro": macro,

@@ -20,6 +20,8 @@
   const fmtS = (v, d = 2, loc) => (v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v), d, loc)}`);
   const dir = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // only ever link out to normal web pages (news feeds are third-party content)
+  const safeUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : '#'; } catch (e) { return '#'; } };
   const isIndian = (sym) => /^\^(NSE|BSE|CNX|CRS|INDIA)|\.NS$/.test(sym);
   const locFor = (sym) => (isIndian(sym) ? 'en-IN' : 'en-US');
   const priceStr = (q) => (q.sym === '^TNX' ? `${q.price.toFixed(3)}%` : fmt(q.price, dec(q.price), locFor(q.sym)));
@@ -223,14 +225,29 @@
   new ResizeObserver(() => { clearTimeout(resizeT); resizeT = setTimeout(() => state.data && drawChart(false), 120); }).observe(chartEl);
 
   /* ---------------------------------------------------------- renderers */
+  // is it NSE market hours (Mon–Fri, 9:15–15:30 IST) right now?
+  function marketHoursNow() {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+      .formatToParts(new Date()).map((x) => [x.type, x.value]));
+    const hm = (+p.hour % 24) * 60 + +p.minute;
+    return !['Sat', 'Sun'].includes(p.weekday) && hm >= 9 * 60 + 15 && hm < 15 * 60 + 30;
+  }
+
   function renderHeader(d) {
-    const s = $('#status'), map = { closed: 'Market closed', live: 'Market open', 'pre-open': 'Pre-open' };
-    s.className = 'status ' + d.session.status;
-    const short = { closed: 'Closed', live: 'Open', 'pre-open': 'Pre-open' };
-    $('span', s).innerHTML = `<span class="st-full">${esc(map[d.session.status] || d.session.status)}</span>` +
-      `<span class="st-short">${esc(short[d.session.status] || d.session.status)}</span>`;
+    const s = $('#status');
+    const map = { closed: 'Market closed', live: 'Market open', 'pre-open': 'Pre-open', holiday: 'Market holiday', delayed: 'Data delayed' };
+    const short = { closed: 'Closed', live: 'Open', 'pre-open': 'Pre-open', holiday: 'Holiday', delayed: 'Delayed' };
     const g = new Date(d.generatedAt);
-    $('#updated').textContent = 'Updated ' + g.toLocaleString('en-IN', { timeZone: TZ, hour: 'numeric', minute: '2-digit', weekday: 'short', day: 'numeric', month: 'short' }) + ' IST';
+    const at = g.toLocaleString('en-IN', { timeZone: TZ, hour: 'numeric', minute: '2-digit', weekday: 'short', day: 'numeric', month: 'short' }) + ' IST';
+    // during market hours data should be at most ~15 min old; say so plainly if updates have stalled
+    const delayed = d.session.status !== 'holiday' && marketHoursNow() && (Date.now() - g) > 30 * 60 * 1000;
+    const st = delayed ? 'delayed' : d.session.status;
+    s.className = 'status ' + st;
+    s.title = delayed ? `Prices are from ${at}. Automatic updates are running late.`
+      : st === 'holiday' && d.session.holiday ? `NSE holiday: ${d.session.holiday}` : '';
+    $('span', s).innerHTML = `<span class="st-full">${esc(map[st] || st)}</span>` +
+      `<span class="st-short">${esc(short[st] || st)}</span>`;
+    $('#updated').textContent = (delayed ? 'Last update ' : 'Updated ') + at;
     $('#sources').textContent = 'Data: ' + d.sources.join(' · ');
     $('#year').textContent = new Date().getFullYear();
   }
@@ -463,9 +480,14 @@
     // NSE publishes each day's figures only in the evening, so during the session the latest data is the previous day's
     const awaiting = d.session && L.date < d.session.date;
     const today = d.session ? dateIn(d.session.date, { weekday: 'short', day: 'numeric', month: 'short' }) : '';
-    $('#flowsNote').innerHTML = awaiting
-      ? `<span class="flow-wait">Showing <b>${day}</b>, the latest NSE data. ${today}'s figures are published around 7–8 PM IST.</span>`
-      : `Institutional cash-market activity for ${day} · NSE, provisional, published around 7–8 PM IST`;
+    // a session NSE has already published but we failed to capture (NSE only serves the latest day)
+    const stale = f.stale && f.expected && L.date < f.expected;
+    const expDay = stale ? dateIn(f.expected, { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+    $('#flowsNote').innerHTML = stale
+      ? `<span class="flow-wait">NSE's figures for <b>${expDay}</b> couldn't be fetched. Showing <b>${day}</b>, the latest we have.</span>`
+      : awaiting
+        ? `<span class="flow-wait">Showing <b>${day}</b>, the latest NSE data. ${today}'s figures are published around 7–8 PM IST.</span>`
+        : `Institutional cash-market activity for ${day} · NSE, provisional, published around 7–8 PM IST`;
     const side = (key, name) => {
       const x = L[key], st = f.streak[key];
       return `<article class="card flowc reveal in">
@@ -550,7 +572,7 @@
     const list = d.news[state.newsKey] || [];
     const ul = $('#newsList');
     ul.innerHTML = list.length ? list.map((n, i) => `<li class="news-swap" style="animation-delay:${i * 30}ms">
-      <a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">
+      <a href="${esc(safeUrl(n.link))}" target="_blank" rel="noopener noreferrer">
         <span class="t">${esc(n.title)}</span>
         <span class="m"><b>${esc(n.source)}</b><span>${ago(n.time)}</span>${n.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</span>
         <span class="ar" aria-hidden="true">→</span></a></li>`).join('') : '<li class="empty">No fresh headlines right now.</li>';
@@ -653,7 +675,11 @@
       const r = await fetch('market/latest.json?t=' + Date.now(), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       const d = await r.json();
-      if (!initial && state.data && d.generatedAt === state.data.generatedAt) return;
+      // never replace what's on screen with the same or an older snapshot (e.g. a cached or rolled-back file)
+      if (!initial && state.data && new Date(d.generatedAt) <= new Date(state.data.generatedAt)) {
+        renderHeader(state.data);   // still refresh the "Delayed" check
+        return;
+      }
       render(d, true);
       if (!initial) toast('Fresh market data loaded');
       // content changes height once data arrives, so re-honour a #section link
@@ -673,5 +699,7 @@
   const nextPoll = () => setTimeout(async () => { await load(false); nextPoll(); },
     state.data?.session.status === 'live' ? 2 * 60 * 1000 : POLL_MS);
   load(true).then(nextPoll);
+  // re-check the "Delayed" badge every minute, even if no new data has arrived
+  setInterval(() => { if (state.data) renderHeader(state.data); }, 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
 })();

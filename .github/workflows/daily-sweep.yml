@@ -4,7 +4,7 @@ name: Market Matter daily sweep
 
 on:
   schedule:
-    - cron: "15 11 * * 1-5"    # Mon-Fri 11:15 UTC (16:45 IST), after the 15:30 IST close
+    - cron: "35 11 * * 1-5"    # Mon-Fri 11:35 UTC (17:05 IST): after the close, off the market-data job's 16:45 slot
   workflow_dispatch:
 
 permissions:
@@ -42,6 +42,13 @@ jobs:
             echo "No changes"
           else
             git commit -m "Market Matter sweep ($(date -u +%F))"
-            git pull --rebase
-            git push
+            # the market-data job commits to main at the same time of day; retry instead of losing the sweep
+            for attempt in 1 2 3 4; do
+              if git pull --rebase; then
+                git push && break
+              else
+                git rebase --abort || true
+              fi
+              sleep $((attempt * 10))
+            done
           fi

@@ -1,18 +1,15 @@
 name: Update market data
 
 # Refreshes market/latest.json (Nifty 500, indices, sectors, movers, FII/DII, global, outlook, news)
-# and deploys the whole site to GitHub Pages. During market hours ticker.yml triggers this every
-# 15 minutes; the schedule below is the fallback. It also redeploys after code pushes and after the
-# evening "Market Matter daily sweep" commits its data.
+# and deploys the whole site to GitHub Pages. ticker.yml triggers this at every scheduled IST slot;
+# the two cron entries below are only a safety net. It also redeploys after code pushes and after
+# the evening "Market Matter daily sweep" commits its data.
 
 on:
   schedule:
     # GitHub cron runs in UTC. IST = UTC + 5:30. Weekdays only.
-    - cron: "30 2 * * 1-5"      # 08:00 IST - overnight global cues before the NSE open
-    - cron: "45 10 * * 1-5"     # 16:15 IST - settled closing data
-    - cron: "15 11 * * 1-5"     # 16:45 IST - re-check so late exchange corrections are captured
-    - cron: "0 14 * * 1-5"      # 19:30 IST - NSE FII/DII figures (published ~7-8 PM)
-    - cron: "0 15 * * 1-5"      # 20:30 IST - FII/DII re-check in case NSE publishes late
+    - cron: "15 11 * * 1-5"     # 16:45 IST - settled close (backup to the ticker)
+    - cron: "0 15 * * 1-5"      # 20:30 IST - FII/DII (backup to the ticker)
   workflow_dispatch: {}
   push:
     branches: [main]
@@ -35,7 +32,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,29 +43,52 @@ jobs:
           python-version: "3.12"
 
       - name: Fetch market data
-        # If a source is down, keep the last good data and still deploy.
+        id: fetch
         continue-on-error: true
         run: python scripts/fetch_data.py
 
       - name: Commit refreshed data
+        if: steps.fetch.outcome == 'success'
         run: |
           git config user.name "market-matters-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add market/history.json market/flows.json
+          for f in market/history.json market/flows.json market/holidays.json market/constituents.json; do
+            [ -f "$f" ] && git add "$f"
+          done
           # Mid-session snapshots are deployed but not committed, so the repo doesn't grow 26x a day.
           STATUS=$(python -c "import json;print(json.load(open('market/latest.json'))['session']['status'])")
           if [ "$STATUS" != "live" ]; then git add market/latest.json; fi
-          if ! git diff --cached --quiet; then
-            git commit -m "data: market matters $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST')"
-            git stash --include-untracked || true
-            git pull --rebase || true
-            git push || echo "push failed; data is still deployed below"
-            git stash pop || true
-          fi
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "data: market matters $(TZ=Asia/Kolkata date '+%Y-%m-%d %H:%M IST')"
+          git stash --include-untracked || true
+          for attempt in 1 2 3; do
+            if git pull --rebase; then
+              git push && break
+            else
+              # never leave a half-finished rebase (conflict markers would be deployed below)
+              git rebase --abort || true
+              echo "rebase failed (attempt $attempt); keeping this run's files"
+            fi
+            sleep $((attempt * 5))
+          done
+          git stash pop || true
 
+      # Publish only when this run produced fresh data (or for a code push). A failed fetch must not
+      # redeploy the committed file, which during market hours is the previous close.
       - uses: actions/configure-pages@v5
+        if: steps.fetch.outcome == 'success' || github.event_name == 'push'
       - uses: actions/upload-pages-artifact@v3
+        if: steps.fetch.outcome == 'success' || github.event_name == 'push'
         with:
           path: .
       - id: deploy
+        if: steps.fetch.outcome == 'success' || github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      # GitHub's deploy step sometimes fails with "Fetching artifact metadata failed"; try once more.
+      - name: Wait before retrying the deploy
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 20
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v4
