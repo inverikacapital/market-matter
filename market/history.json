@@ -404,9 +404,9 @@
   "baseDate": "2026-12-17",
   "forDate": "2026-12-18",
   "bias": "Neutral",
-  "score": 10.5,
-  "low": 23822.0,
-  "high": 24250.69,
+  "score": 10.6,
+  "low": 23822.06,
+  "high": 24250.75,
   "baseClose": 24029.6
  }
 ]
