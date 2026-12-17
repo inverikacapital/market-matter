@@ -392,5 +392,15 @@
   "low": 23779.44,
   "high": 24220.32,
   "baseClose": 24001.4
+ },
+ {
+  "index": "^CRSLDX",
+  "baseDate": "2026-12-17",
+  "forDate": "2026-12-18",
+  "bias": "Mildly Bullish",
+  "score": 15.3,
+  "low": 23828.69,
+  "high": 24257.75,
+  "baseClose": 24033.4
  }
 ]
