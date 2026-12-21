@@ -436,9 +436,9 @@
   "baseDate": "2026-12-21",
   "forDate": "2026-12-22",
   "bias": "Neutral",
-  "score": 7.9,
-  "low": 23716.16,
-  "high": 24126.55,
+  "score": 7.3,
+  "low": 23715.8,
+  "high": 24126.2,
   "baseClose": 23916.5
  }
 ]
