@@ -1,6 +1,12 @@
 {
- "updated": "2026-12-21T20:23+00:00",
+ "updated": "2026-12-22T18:08+00:00",
  "sweeps": [
+  {
+   "date": "2026-12-22",
+   "pct": -0.38,
+   "headline": "Nifty 50 edged down −0.38% to 25,465.20; Sensex −0.63% to 82,756.25",
+   "file": "sweeps/2026-12-22.json"
+  },
   {
    "date": "2026-12-18",
    "pct": 0.27,
