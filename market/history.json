@@ -456,5 +456,15 @@
   "low": 23567.29,
   "high": 23968.31,
   "baseClose": 23789.2
+ },
+ {
+  "index": "^CRSLDX",
+  "baseDate": "2026-12-23",
+  "forDate": "2026-12-24",
+  "bias": "Neutral",
+  "score": -11.9,
+  "low": 23619.49,
+  "high": 24011.46,
+  "baseClose": 23822.5
  }
 ]
