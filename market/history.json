@@ -471,16 +471,22 @@
   "score": 28.6,
   "low": 23698.49,
   "high": 24091.69,
-  "baseClose": 23878.25
+  "baseClose": 23878.25,
+  "actualDate": "2026-12-24",
+  "actualClose": 23664.05,
+  "actualPct": -0.9,
+  "hit": false,
+  "inRange": false,
+  "graded": true
  },
  {
   "index": "^CRSLDX",
   "baseDate": "2026-12-24",
   "forDate": "2026-12-28",
   "bias": "Neutral",
-  "score": 2.5,
-  "low": 23477.9,
-  "high": 23852.96,
+  "score": 1.1,
+  "low": 23476.1,
+  "high": 23853.24,
   "baseClose": 23664.05
  }
 ]
