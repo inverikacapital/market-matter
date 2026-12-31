@@ -864,6 +864,12 @@
 "seg": "Small"
 },
 {
+"sym": "DHOOTTRANS",
+"name": "Dhoot Transmission Ltd.",
+"industry": "Automobile and Auto Components",
+"seg": "Small"
+},
+{
 "sym": "DIVISLAB",
 "name": "Divi's Laboratories Ltd.",
 "industry": "Healthcare",
@@ -1204,12 +1210,6 @@
 "name": "HDFC Life Insurance Company Ltd.",
 "industry": "Financial Services",
 "seg": "Large"
-},
-{
-"sym": "HEGAM",
-"name": "HEG Advanced Materials Ltd.",
-"industry": "Capital Goods",
-"seg": "Small"
 },
 {
 "sym": "HFCL",
