@@ -532,9 +532,9 @@
   "baseDate": "2026-12-30",
   "forDate": "2026-12-31",
   "bias": "Mildly Bearish",
-  "score": -34.1,
-  "low": 23225.07,
-  "high": 23620.55,
+  "score": -34.0,
+  "low": 23225.15,
+  "high": 23620.63,
   "baseClose": 23443.05
  }
 ]
